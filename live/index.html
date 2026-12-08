@@ -17,6 +17,9 @@ main{max-width:1150px;margin:0 auto;padding:20px}
 .role b{display:block;font-size:18px;margin-bottom:6px}
 .role span{color:var(--mute);font-size:15px}
 .role:hover,.role:focus-visible{border-color:var(--acc);outline:none}
+.role.single{background:#10282b;border-color:#1f6f73}
+.role.single b{color:#5fd4cf}
+.role.single:hover,.role.single:focus-visible{border-color:#5fd4cf}
 .view{display:none}.view.on{display:block}
 .stage{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:16px;align-items:start}
 @media(max-width:820px){.stage{grid-template-columns:minmax(0,1fr)}}
@@ -44,11 +47,13 @@ video.hidden{position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-
 <main>
 
 <section id="home" class="view on">
-  <p class="note"><b>Single phone</b> needs only this phone. For a live performer, open <b>Performer laptop</b> on the laptop and <b>Customer phone</b> on the phone. The performer laptop shows a code and streams its front camera. The customer phone films the customer's hand with its rear camera, cuts it out on the phone, and shows it inside the performer's video. Leave the code empty on the phone to use the saved beach video instead.</p>
+  <p class="note">For a live performer, open <b>Performer laptop</b> on the laptop and <b>Customer phone</b> on the phone. The performer laptop shows a code and streams its front camera. The customer phone films the customer's hand with its rear camera, cuts it out on the phone, and shows it inside the performer's video. Leave the code empty on the phone to use the saved beach video instead.</p>
   <div class="roles">
-    <button class="role" data-go="single"><b>Single phone</b><span>Rear camera on your hand. Your hand appears in the beach video, or in a background you upload. No second device.</span></button>
     <button class="role" data-go="solo"><b>Customer phone</b><span>Rear camera on your hand. Your hand appears in the performer's video, or in the saved video.</span></button>
     <button class="role" data-go="performer"><b>Performer laptop</b><span>Front camera. Shows a code and streams your video to the customer phone.</span></button>
+  </div>
+  <div class="roles" style="margin-top:14px">
+    <button class="role single" data-go="single"><b>Single phone only demo</b><span>Rear camera on your hand. Your hand appears in the beach video, or in a background you upload. No second device.</span></button>
   </div>
   <p class="note">Needs camera permission. Only the performer's video travels between devices, one way; the customer's camera never leaves their phone. Connection setup uses the free PeerJS server; video then goes directly device to device.</p>
 </section>
