@@ -350,7 +350,7 @@ function makeSender(video){
     smx.globalCompositeOperation = 'copy'; smx.drawImage(mask, 0, 0, SW, SH);
     const id = smx.getImageData(0,0,SW,SH), d = id.data, A = new Uint8Array(SW*SH);
     for (let i=0; i<A.length; i++) A[i] = d[i*4+3] > 100 ? 255 : 0;
-    const D = morph(A, SW, SH, 5, true);
+    const D = morph(A, SW, SH, 12, true);   // tone fill reaches ~12% of the frame width from confident skin
     for (let i=0; i<D.length; i++){ d[i*4] = d[i*4+1] = d[i*4+2] = 255; d[i*4+3] = D[i]; }
     smx.putImageData(id, 0, 0); smx.globalCompositeOperation = 'source-over';
     colx.globalCompositeOperation = 'destination-in'; colx.drawImage(sm, 0, 0, w, h); colx.globalCompositeOperation = 'source-over';
@@ -376,6 +376,7 @@ function makeSender(video){
     smx.putImageData(id, 0, 0); smx.globalCompositeOperation = 'source-over';
     mctx.globalCompositeOperation = 'destination-in'; mctx.drawImage(sm, 0, 0, w, h); mctx.globalCompositeOperation = 'source-over';
   }
+  let prevBody = null;
   function bodyStep(ts){
     mctx.globalCompositeOperation = 'source-over'; mctx.clearRect(0,0,w,h);
     if (!segm) return;
@@ -384,13 +385,18 @@ function makeSender(video){
       const ms = res.confidenceMasks; if (!ms || ms.length < 4) return;
       const a = ms[2].getAsFloat32Array(), b = ms[3].getAsFloat32Array();   // body skin + face skin (no hair: other people's heads)
       const d = ensureSeg(ms[2].width, ms[2].height), g = opt.armGain;
-      for (let i=0, n=a.length; i<n; i++){ const v = (a[i]+b[i])*g; d[i*4+3] = v > 1 ? 255 : v*255; }
+      for (let i=0, n=a.length; i<n; i++){ let t = ((a[i]+b[i])*g - 0.3)/0.4; t = t < 0 ? 0 : t > 1 ? 1 : t; d[i*4+3] = 255*t*t*(3-2*t); }   // moderately sure = fully kept, not half-transparent
       sctx.putImageData(segImg, 0, 0); mctx.drawImage(seg, 0, 0, w, h); any = true;
     });
     if (!any) return;
     if (opt.tone) toneFill();
     keepLarge();
     if (opt.refine) refine();
+    /* light smoothing across frames so patches do not flicker */
+    const mi = mctx.getImageData(0,0,w,h), m = mi.data;
+    if (!prevBody) prevBody = new Uint8Array(N);
+    for (let i=0, j=3; i<N; i++, j+=4){ const v = (m[j]*0.65 + prevBody[i]*0.35) | 0; prevBody[i] = v; m[j-3] = m[j-2] = m[j-1] = 255; m[j] = v; }
+    mctx.putImageData(mi, 0, 0);
   }
   function step(){
     if (video.readyState < 2) return;
