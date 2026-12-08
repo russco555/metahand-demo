@@ -115,6 +115,8 @@ const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
 const HAND_MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
 const SEG_MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite";
 const PREFIX = "metahand-demo-";
+const ICE = {config:{iceServers:[{urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302','stun:stun.cloudflare.com:3478']},{urls:['turn:eu-0.turn.peerjs.com:3478','turn:us-0.turn.peerjs.com:3478','turn:eu-0.turn.peerjs.com:3478?transport=tcp','turn:us-0.turn.peerjs.com:3478?transport=tcp'],username:'peerjs',credential:'peerjsp'}]}};
+const BLOCKED = 'The phone and laptop could not reach each other. This network is blocking direct device-to-device video (common on hotel, office and guest Wi-Fi). Quick fix: connect the laptop to this phone\'s Personal Hotspot, then press Connect again.';
 
 /* ---------- navigation ---------- */
 function show(id){ document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === id)); }
@@ -550,7 +552,7 @@ async function startPerformer(){
     $('pPrev').srcObject = stream; $('pPrev').play().catch(() => {});
     const code = Math.random().toString(36).slice(2, 8);
     $('pCode').textContent = code;
-    const peer = new Peer(PREFIX + code);
+    const peer = new Peer(PREFIX + code, ICE);
     peer.on('open', () => say('Ready. Waiting for the customer to enter the code.'));
     peer.on('connection', conn => {
       conn.on('open', () => {
@@ -644,11 +646,20 @@ async function startCustomer(single){
       $('sConnect').disabled = true;
       rv = document.createElement('video');
       rv.className = 'hidden'; rv.muted = true; rv.playsInline = true; rv.setAttribute('playsinline',''); document.body.append(rv);
-      const peer = new Peer();
+      const peer = new Peer(ICE);
+      let gaveUp = false;
       peer.on('open', () => {
         say('Connecting to the performer…');
         const conn = peer.connect(PREFIX + code);
-        conn.on('open', () => say('Connected. Waiting for the performer video…'));
+        let opened = false;
+        const pc0 = conn.peerConnection;
+        if (pc0) pc0.addEventListener('iceconnectionstatechange', () => {
+          const st = pc0.iceConnectionState;
+          if (st === 'checking') say('Found the performer. Trying direct and relay routes…');
+          if (st === 'failed'){ say(BLOCKED); $('sConnect').disabled = false; }
+        });
+        setTimeout(() => { if (!opened && !gaveUp){ gaveUp = true; say(BLOCKED); $('sConnect').disabled = false; peer.destroy(); } }, 15000);
+        conn.on('open', () => { opened = true; say('Connected. Waiting for the performer video…'); });
         conn.on('close', () => { live = false; say('Performer disconnected. Showing the saved video.'); $('sConnect').disabled = false; });
       });
       peer.on('call', call => {
@@ -663,7 +674,7 @@ async function startCustomer(single){
         call.on('stream', st => { rv.srcObject = st; rv.play().catch(() => {}); live = true; });
         call.on('close', () => { live = false; say('Performer disconnected. Showing the saved video.'); $('sConnect').disabled = false; });
       });
-      peer.on('error', e => { say(e.type === 'peer-unavailable' ? 'No performer with that code. Check it and press Connect again.' : 'Connection error: ' + e.type); $('sConnect').disabled = false; });
+      peer.on('error', e => { gaveUp = true; say(e.type === 'peer-unavailable' ? 'No performer with that code. Check it and press Connect again.' : 'Connection error: ' + e.type); $('sConnect').disabled = false; });
     });
     let shown = false;
     let fr = 0, t0 = performance.now();
