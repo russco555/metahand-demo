@@ -188,6 +188,7 @@ function makeSender(video){
   const opt = {mode: segm ? 'ai' : 'colour', expand: 1.2, arm: true, bridge: true, armGain: 1.6, refine: true, target: 'hand', tone: true};
   const col = mk(w, h), colx = col.getContext('2d'), colImg = colx.createImageData(w, h);
   const sm = mk(160, Math.max(1, Math.round(160*h/w))), smx = sm.getContext('2d', {willReadFrequently:true});
+  const sf = mk(sm.width, sm.height), sfx = sf.getContext('2d', {willReadFrequently:true});
   let segImg = null, last = [], lastT = -1e9, lastTs = 0, frames = 0, fps = 0, fpsT = performance.now();
 
   function ensureSeg(W,H){
@@ -376,6 +377,44 @@ function makeSender(video){
     smx.putImageData(id, 0, 0); smx.globalCompositeOperation = 'source-over';
     mctx.globalCompositeOperation = 'destination-in'; mctx.drawImage(sm, 0, 0, w, h); mctx.globalCompositeOperation = 'source-over';
   }
+  /* no holes in the middle of a body part: fill any enclosed gap unless it has a defined edge
+     (its contents look clearly different from the skin around it, e.g. background seen between fingers) */
+  function fillHoles(){
+    const SW = sm.width, SH = sm.height, N2 = SW*SH;
+    smx.globalCompositeOperation = 'copy'; smx.drawImage(mask, 0, 0, SW, SH);
+    const id = smx.getImageData(0,0,SW,SH), d = id.data;
+    sfx.drawImage(video, 0, 0, SW, SH);
+    const f = sfx.getImageData(0,0,SW,SH).data;
+    const lab = new Uint8Array(N2), fill = new Uint8Array(N2);
+    let any = false;
+    for (let s0=0; s0<N2; s0++){
+      if (lab[s0] || d[s0*4+3] > 100) continue;
+      const st = [s0], comp = []; lab[s0] = 1;
+      let touches = false, hr = 0, hg = 0, hb = 0, br = 0, bg = 0, bb = 0, bn = 0;
+      while (st.length){
+        const i = st.pop(), x = i % SW, y = (i - x) / SW; comp.push(i);
+        hr += f[i*4]; hg += f[i*4+1]; hb += f[i*4+2];
+        if (x === 0 || y === 0 || x === SW-1 || y === SH-1) touches = true;
+        const nb = [x > 0 ? i-1 : -1, x < SW-1 ? i+1 : -1, y > 0 ? i-SW : -1, y < SH-1 ? i+SW : -1];
+        for (const j of nb){
+          if (j < 0) continue;
+          if (d[j*4+3] > 100){ br += f[j*4]; bg += f[j*4+1]; bb += f[j*4+2]; bn++; }
+          else if (!lab[j]){ lab[j] = 1; st.push(j); }
+        }
+      }
+      if (touches || !bn || comp.length > N2*0.12) continue;      /* open to the outside, or too big to be a hole */
+      const n = comp.length, dr = hr/n - br/bn, dg = hg/n - bg/bn, db = hb/n - bb/bn;
+      if (Math.sqrt(dr*dr + dg*dg + db*db) > 40) continue;         /* defined edge: keep the gap */
+      for (const i of comp) fill[i] = 255;
+      any = true;
+    }
+    smx.globalCompositeOperation = 'source-over';
+    if (!any) return;
+    const F = morph(fill, SW, SH, 1, true);
+    for (let i=0; i<N2; i++){ d[i*4] = d[i*4+1] = d[i*4+2] = 255; d[i*4+3] = F[i]; }
+    smx.putImageData(id, 0, 0);
+    mctx.globalCompositeOperation = 'source-over'; mctx.drawImage(sm, 0, 0, w, h);
+  }
   let prevBody = null;
   function bodyStep(ts){
     mctx.globalCompositeOperation = 'source-over'; mctx.clearRect(0,0,w,h);
@@ -391,6 +430,7 @@ function makeSender(video){
     if (!any) return;
     if (opt.tone) toneFill();
     keepLarge();
+    fillHoles();
     if (opt.refine) refine();
     /* light smoothing across frames so patches do not flicker */
     const mi = mctx.getImageData(0,0,w,h), m = mi.data;
