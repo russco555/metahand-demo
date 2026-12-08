@@ -185,7 +185,7 @@ function makeSender(video){
   const pack = mk(w*2, h), hull = mk(w, h), mask = mk(w, h), seg = mk(w, h), frame = mk(w, h);
   const pctx = pack.getContext('2d'), hctx = hull.getContext('2d'), mctx = mask.getContext('2d', {willReadFrequently:true});
   const sctx = seg.getContext('2d'), fctx = frame.getContext('2d', {willReadFrequently:true});
-  const opt = {mode: segm ? 'ai' : 'colour', expand: 1.2, arm: true, bridge: true, armGain: 1.6, refine: true};
+  const opt = {mode: segm ? 'ai' : 'colour', expand: 1.2, arm: true, bridge: true, armGain: 1.6, refine: true, target: 'hand', tone: true};
   const col = mk(w, h), colx = col.getContext('2d'), colImg = colx.createImageData(w, h);
   const sm = mk(160, Math.max(1, Math.round(160*h/w))), smx = sm.getContext('2d', {willReadFrequently:true});
   let segImg = null, last = [], lastT = -1e9, lastTs = 0, frames = 0, fps = 0, fpsT = performance.now();
@@ -330,9 +330,77 @@ function makeSender(video){
     }
     mctx.putImageData(mi, 0, 0);
   }
+  /* ---- any-skin mode: every visible body part, no hand needed ---- */
+  function toneFill(){
+    /* learn this person's skin tone from the pixels the AI is surest about, then add matching pixels close to that skin */
+    fctx.drawImage(video, 0, 0, w, h);
+    const f = fctx.getImageData(0,0,w,h).data, m = mctx.getImageData(0,0,w,h).data;
+    let sr = 0, sb = 0, n = 0;
+    for (let p=0; p<f.length; p+=16){ if (m[p+3] > 220){ const R = f[p], G = f[p+1], B = f[p+2]; sr += 0.5*R-0.4187*G-0.0813*B; sb += -0.1687*R-0.3313*G+0.5*B; n++; } }
+    if (n < 50) return;
+    const mr = sr/n, mb = sb/n, o = colImg.data;
+    for (let p=0; p<f.length; p+=4){
+      const R = f[p], G = f[p+1], B = f[p+2];
+      const c1 = 0.5*R-0.4187*G-0.0813*B-mr, c2 = -0.1687*R-0.3313*G+0.5*B-mb;
+      const t = Math.min(1, Math.max(0, (Math.sqrt(c1*c1+c2*c2)-8)/12));
+      o[p] = o[p+1] = o[p+2] = 255; o[p+3] = 255*(1 - t*t*(3-2*t));
+    }
+    colx.putImageData(colImg, 0, 0);
+    const SW = sm.width, SH = sm.height;
+    smx.globalCompositeOperation = 'copy'; smx.drawImage(mask, 0, 0, SW, SH);
+    const id = smx.getImageData(0,0,SW,SH), d = id.data, A = new Uint8Array(SW*SH);
+    for (let i=0; i<A.length; i++) A[i] = d[i*4+3] > 100 ? 255 : 0;
+    const D = morph(A, SW, SH, 5, true);
+    for (let i=0; i<D.length; i++){ d[i*4] = d[i*4+1] = d[i*4+2] = 255; d[i*4+3] = D[i]; }
+    smx.putImageData(id, 0, 0); smx.globalCompositeOperation = 'source-over';
+    colx.globalCompositeOperation = 'destination-in'; colx.drawImage(sm, 0, 0, w, h); colx.globalCompositeOperation = 'source-over';
+    mctx.drawImage(col, 0, 0);
+  }
+  function keepLarge(){
+    /* drop specks: keep skin regions bigger than 0.4% of the frame */
+    const SW = sm.width, SH = sm.height, N2 = SW*SH;
+    smx.globalCompositeOperation = 'copy'; smx.drawImage(mask, 0, 0, SW, SH);
+    const id = smx.getImageData(0,0,SW,SH), d = id.data, lab = new Int32Array(N2), keep = new Uint8Array(N2), min = N2*0.004;
+    let next = 1;
+    for (let s0=0; s0<N2; s0++){
+      if (lab[s0] || d[s0*4+3] <= 100) continue;
+      const st = [s0], comp = []; lab[s0] = next;
+      while (st.length){ const i = st.pop(), x = i % SW; comp.push(i);
+        const nb = [x > 0 ? i-1 : -1, x < SW-1 ? i+1 : -1, i-SW, i+SW];
+        for (const j of nb) if (j >= 0 && j < N2 && !lab[j] && d[j*4+3] > 100){ lab[j] = next; st.push(j); } }
+      if (comp.length >= min) for (const i of comp) keep[i] = 255;
+      next++;
+    }
+    const K = morph(keep, SW, SH, 1, true);
+    for (let i=0; i<N2; i++){ d[i*4] = d[i*4+1] = d[i*4+2] = 255; d[i*4+3] = K[i]; }
+    smx.putImageData(id, 0, 0); smx.globalCompositeOperation = 'source-over';
+    mctx.globalCompositeOperation = 'destination-in'; mctx.drawImage(sm, 0, 0, w, h); mctx.globalCompositeOperation = 'source-over';
+  }
+  function bodyStep(ts){
+    mctx.globalCompositeOperation = 'source-over'; mctx.clearRect(0,0,w,h);
+    if (!segm) return;
+    let any = false;
+    segm.segmentForVideo(video, ts, res => {
+      const ms = res.confidenceMasks; if (!ms || ms.length < 4) return;
+      const a = ms[2].getAsFloat32Array(), b = ms[3].getAsFloat32Array();   // body skin + face skin (no hair: other people's heads)
+      const d = ensureSeg(ms[2].width, ms[2].height), g = opt.armGain;
+      for (let i=0, n=a.length; i<n; i++){ const v = (a[i]+b[i])*g; d[i*4+3] = v > 1 ? 255 : v*255; }
+      sctx.putImageData(segImg, 0, 0); mctx.drawImage(seg, 0, 0, w, h); any = true;
+    });
+    if (!any) return;
+    if (opt.tone) toneFill();
+    keepLarge();
+    if (opt.refine) refine();
+  }
   function step(){
     if (video.readyState < 2) return;
     let ts = performance.now(); if (ts <= lastTs) ts = lastTs + 1; lastTs = ts;
+    if (opt.target === 'body'){
+      bodyStep(ts);
+      pctx.drawImage(video, 0, 0, w, h); pctx.fillStyle = '#000'; pctx.fillRect(w, 0, w, h); pctx.drawImage(mask, w, 0);
+      frames++; const now0 = performance.now(); if (now0 - fpsT > 1000){ fps = frames*1000/(now0-fpsT); frames = 0; fpsT = now0; }
+      return;
+    }
     const r = handLm.detectForVideo(video, ts);
     if (r.landmarks && r.landmarks.length){ last = r.landmarks; lastT = ts; }
     const hands = ts - lastT < 250 ? last : [];
@@ -530,7 +598,12 @@ function compControls(el, st){
   b.addEventListener('click', () => { st.center = [0.5,0.4]; st.scale = 0.85; }); el.append(b);
 }
 function senderControls(el, opt){
-  const l = document.createElement('label'); l.textContent = 'Cut-out method';
+  const tl = document.createElement('label'); tl.textContent = 'What to cut out';
+  const ts = document.createElement('select');
+  ts.innerHTML = '<option value="hand">Hand and forearm</option>' + (segm ? '<option value="body">Any skin (any body part)</option>' : '');
+  ts.value = opt.target; ts.addEventListener('change', () => opt.target = ts.value); tl.append(ts); el.append(tl);
+  check(el, 'Learn my skin tone (any-skin mode)', () => opt.tone, v => opt.tone = v);
+  const l = document.createElement('label'); l.textContent = 'Cut-out method (hand mode)';
   const s = document.createElement('select');
   s.innerHTML = (segm ? '<option value="ai">AI skin inside hand area</option><option value="both">AI + skin colour (can pick up background)</option>' : '') +
     '<option value="colour">Skin colour inside hand area</option><option value="area">Whole hand area</option>';
