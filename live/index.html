@@ -44,8 +44,9 @@ video.hidden{position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-
 <main>
 
 <section id="home" class="view on">
-  <p class="note">The performer laptop shows a code and streams its front camera. The customer phone films the customer's hand with its rear camera, cuts it out on the phone, and shows it inside the performer's video. Leave the code empty on the phone to use the saved beach video instead.</p>
+  <p class="note"><b>Single phone</b> needs only this phone. For a live performer, open <b>Performer laptop</b> on the laptop and <b>Customer phone</b> on the phone. The performer laptop shows a code and streams its front camera. The customer phone films the customer's hand with its rear camera, cuts it out on the phone, and shows it inside the performer's video. Leave the code empty on the phone to use the saved beach video instead.</p>
   <div class="roles">
+    <button class="role" data-go="single"><b>Single phone</b><span>Rear camera on your hand. Your hand appears in the beach video, or in a background you upload. No second device.</span></button>
     <button class="role" data-go="solo"><b>Customer phone</b><span>Rear camera on your hand. Your hand appears in the performer's video, or in the saved video.</span></button>
     <button class="role" data-go="performer"><b>Performer laptop</b><span>Front camera. Shows a code and streams your video to the customer phone.</span></button>
   </div>
@@ -85,9 +86,10 @@ video.hidden{position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-
     <div><video id="sPrev" class="out" src="https://mh-live-k7q3x9.netlify.app/beach.mp4" crossorigin="anonymous" muted loop playsinline autoplay preload="auto"></video>
     <canvas id="sOut" class="out" width="1280" height="720" style="display:none"></canvas></div>
     <div class="panel">
-      <label>Performer code<input id="sCode" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="e.g. k3f9qa"></label>
-      <label>Or your own background video or image<input id="sBg" type="file" accept="video/*,image/*"></label>
-      <button class="primary" id="sConnect" disabled>Connect to performer</button>
+      <div id="sPerf" style="display:grid;gap:12px"><label>Performer code<input id="sCode" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="e.g. k3f9qa"></label>
+      <button class="primary" id="sConnect" disabled>Connect to performer</button></div>
+      <label id="sBgLabel">Or your own background video or image<input id="sBg" type="file" accept="video/*,image/*"></label>
+      <button id="sBgReset" style="display:none">Back to the beach video</button>
       <div class="status" id="sStatus">Starting camera…</div>
       <h3>Cut-out</h3>
       <div id="sSendCtl" class="panel" style="padding:0;border:0"></div>
@@ -114,7 +116,12 @@ function show(id){ document.querySelectorAll('.view').forEach(v => v.classList.t
 document.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => {
   show(b.dataset.go);
   if (b.dataset.go === 'performer') startPerformer();
-  if (b.dataset.go === 'solo'){ $('sPrev').play().catch(e => console.warn(e)); startCustomer(); }
+  if (b.dataset.go === 'solo'){ $('sPrev').play().catch(e => console.warn(e)); startCustomer(false); }
+  if (b.dataset.go === 'single'){
+    show('solo'); $('sPerf').style.display = 'none';
+    $('sBgLabel').firstChild.textContent = 'Upload a custom background (video or image)';
+    $('sPrev').play().catch(e => console.warn(e)); startCustomer(true);
+  }
 }));
 document.querySelectorAll('.back').forEach(b => b.addEventListener('click', () => location.reload()));
 
@@ -593,7 +600,7 @@ function defaultBackground(){
   };
   c.draw(); return c;
 }
-async function startCustomer(){
+async function startCustomer(single){
   const say = t => $('sStatus').textContent = t;
   try {
     say('Starting camera…');
@@ -611,6 +618,7 @@ async function startCustomer(){
     }
     const pick = () => {
       const f = $('sBg').files[0]; if (!f) return;
+      $('sBgReset').style.display = '';
       const url = URL.createObjectURL(f);
       if (f.type.startsWith('video')){
         const v = document.createElement('video'); Object.assign(v, {src:url, loop:true, muted:true, playsInline:true});
@@ -618,9 +626,10 @@ async function startCustomer(){
       } else { const i = new Image(); i.onload = () => bg = i; i.src = url; }
     };
     $('sBg').addEventListener('change', pick); pick();
+    $('sBgReset').addEventListener('click', () => { bg = $('sPrev'); $('sBg').value = ''; $('sBgReset').style.display = 'none'; say('Back to the beach video.'); });
     runLoop(video, s.step);
     say('Running. Drag on the picture to move the hand.');
-    say('Your hand is live over the saved video. Enter the performer code to switch to their video.');
+    say(single ? 'Your hand is live over the beach video. Upload a background to change it.' : 'Your hand is live over the saved video. Enter the performer code to switch to their video.');
     let rv = null, live = false;
     $('sConnect').disabled = false;
     $('sConnect').addEventListener('click', () => {
